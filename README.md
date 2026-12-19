@@ -34,6 +34,7 @@ is best-effort and is not a substitute for secret scanning or data-loss-preventi
 | `src/ci_fixer/core.py` | Pure policy, log filtering, redaction, and prompt-building functions |
 | `src/ci_fixer/runner.py` | GitHub CLI/API orchestration |
 | `tests/` | Offline tests for policy and prompt behavior |
+| `docs/agentic-ai-architecture.md` | End-to-end flow, component responsibilities, and trust boundaries |
 | `docs/threat-model.md` | Trust boundaries, threats, and mitigations |
 | `docs/deployment.md` | Setup and pre-production deployment checklist |
 | `docs/operations-runbook.md` | Triage and recovery guidance |
@@ -52,8 +53,8 @@ is best-effort and is not a substitute for secret scanning or data-loss-preventi
 6. Approve agent-created workflow runs only under your organization's policy, then review the diff,
    test results, and provenance before merging.
 
-See [deployment](docs/deployment.md) and [the threat model](docs/threat-model.md) before enabling
-the workflow.
+See the [agentic AI architecture](docs/agentic-ai-architecture.md), [deployment guide](docs/deployment.md),
+and [threat model](docs/threat-model.md) before enabling the workflow.
 
 ## Local checks
 
