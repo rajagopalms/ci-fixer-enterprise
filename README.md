@@ -1,94 +1,110 @@
 # CI Fixer
 
-A GitHub Actions starter that turns eligible CI failures into a bounded coding-agent task or a
-human-pasteable prompt. It proposes changes as pull requests; it never merges them.
+**When the automatic checks on a pull request fail, CI Fixer gathers the error message and asks an
+AI coding assistant (GitHub Copilot) to suggest a fix. A person always reviews the suggestion.
+Nothing is ever merged automatically.**
 
-> **Status: hardened starter, not production-certified.** Review the threat model, deployment
-> guide, token permissions, and organization policy before enabling this in a real repository.
-> Run the pilot in dry-run mode first.
+New to some of these words? The [glossary](docs/glossary.md) explains every term in plain
+language.
 
-## Architecture
+## How it works
 
-```text
-CI workflow fails on a pull request
-  -> trusted workflow_run job checks the kill switch and event eligibility
-  -> fixer re-reads the PR: open, same repository, still at the failing commit, not opted out
-  -> repeat proposals are limited using only the fixer's own comments
-  -> failed steps and a small set of useful log lines are collected within fixed bounds
-  -> secret-shaped values are masked; untrusted text is rendered as code
-  -> Copilot task is started, or a prompt is posted as a fallback (or nothing, in dry-run mode)
-  -> agent proposes a change in a separate pull request
-  -> normal CI and required human review remain the merge gate
+```mermaid
+flowchart LR
+    A[Checks fail on a pull request] --> B[CI Fixer reads the error]
+    B --> C[Passwords and keys are hidden]
+    C --> D[AI assistant suggests a fix]
+    D --> E[A person reviews and decides]
 ```
 
-The workflow and fixer run from the default branch, not from the pull request's code. The fixer
-does not check out or execute PR code, and installs nothing in the job that holds credentials.
-Logs and repository content are untrusted input. Redaction is best-effort and is not a substitute
-for secret scanning or data-loss-prevention controls.
+1. Someone opens a pull request, and the automatic checks (tests, style checks) fail.
+2. CI Fixer wakes up, reads the failure, and picks out the few lines that explain the error.
+3. Anything that looks like a password or access key is replaced with `***`.
+4. CI Fixer either asks Copilot to suggest a fix, or posts a ready-to-copy request on the pull
+   request so a person can decide whether to send it.
+5. Copilot's suggestion arrives as a **separate** pull request. It goes through the same checks and
+   human review as any other change.
 
-## Enterprise controls at a glance
+For the full walkthrough, read [how it works](docs/how-it-works.md).
 
-| Area | Control |
+## Is it safe?
+
+Short answer: it was built to be careful, but it is a starting point that your security team
+should review before real use.
+
+- **It never merges anything.** People stay in control of every change.
+- **It never runs code from the pull request** while it has access to secrets.
+- **It only has the access it needs**: read the code and logs, write a comment.
+- **It hides secret-looking text** before sharing logs. This catches common patterns, not
+  everything, so keep real secrets out of logs anyway.
+- **It has an off switch.** One setting stops it immediately.
+
+Details are in [security risks and protections](docs/security-risks.md).
+
+## Quick start
+
+1. Copy this repository's files into your repository (or use it as a template).
+2. In your repository's **Settings → Rules** (or branch protection), require the `checks` job to
+   pass and require a review before merging. Keep auto-merge off.
+3. Turn on practice mode: in **Settings → Secrets and variables → Actions → Variables**, add
+   `CI_FIXER_DRY_RUN` with the value `true`. In practice mode, CI Fixer only writes its suggestion
+   to the workflow run's summary page. It does not comment or contact Copilot.
+4. Open a test pull request with a failing test, and look at the **CI fixer** run's summary.
+5. When you are happy, set `CI_FIXER_DRY_RUN` to `false`. CI Fixer will now comment on failing pull
+   requests with a ready-to-copy request for Copilot.
+6. Optional: to have Copilot start automatically, add a secret named `COPILOT_AGENT_TOKEN`. Ask
+   your GitHub administrator which credential to use.
+
+The [setup guide](docs/setup-guide.md) walks through each step, and [settings](docs/settings.md)
+lists every option. **To turn CI Fixer off**, add the variable `CI_FIXER_ENABLED` with the value
+`false`.
+
+## Find what you need
+
+| I want to… | Read |
 | --- | --- |
-| Least privilege | `permissions: {}` by default; job-level grants only; no persisted git credentials |
-| Supply chain | Actions pinned to verified SHAs; no package installs in the privileged job; Dependabot with cooldown; zizmor in CI |
-| Abuse resistance | Forged-marker protection, stale-commit and closed-PR skips, per-PR cap, opt-out label, per-branch serialization |
-| Output safety | Masking before truncation; code-span/fence rendering of untrusted text; task-link allowlist; size caps |
-| Operations | Kill switch, dry-run mode, structured outcome log, error annotations, runbook |
-| Quality gates | Lint (including bandit-style `S` rules), format, tests with a 90% coverage gate, package-install check |
-| Governance | CODEOWNERS template, PR template with safety checklist, human review required |
+| Understand what CI Fixer does | [How it works](docs/how-it-works.md) |
+| Set it up in my repository | [Setup guide](docs/setup-guide.md) |
+| Change how it behaves | [Settings](docs/settings.md) |
+| Fix a problem | [Troubleshooting](docs/troubleshooting.md) |
+| Know what could go wrong and what prevents it | [Security risks and protections](docs/security-risks.md) |
+| Understand how outside tools are kept up to date safely | [Third-party code](docs/third-party-code.md) |
+| Look up a term | [Glossary](docs/glossary.md) |
+| Change the code | [Code tour](#code-tour) below, then [AGENTS.md](AGENTS.md) for the house rules |
 
-## Repository map
+## Code tour
 
-| Path | Responsibility |
+| File | What it is for |
 | --- | --- |
-| `.github/workflows/ci.yml` | Lint, format, tests with coverage, workflow audit, package check |
-| `.github/workflows/ci-fixer.yml` | Trusted failure-event entry point, kill switch, and minimal GitHub permissions |
-| `.github/workflows/copilot-setup-steps.yml` | Copilot cloud-agent Python setup |
-| `.github/skills/ci-failure-fix/SKILL.md` | Procedure for diagnosing, fixing, and verifying a CI failure |
-| `.github/dependabot.yml` | Reviewed weekly updates for action pins and development tools |
-| `.github/CODEOWNERS` | Ownership template for security-sensitive paths |
-| `src/ci_fixer/core.py` | Pure policy, settings, log filtering, redaction, and rendering functions |
-| `src/ci_fixer/runner.py` | GitHub CLI/API orchestration and structured outcome logging |
-| `tests/` | Offline tests for policy, redaction, rendering, and orchestration |
-| `docs/agentic-ai-architecture.md` | End-to-end flow, component responsibilities, and trust boundaries |
-| `docs/configuration.md` | Variables, secret, limits, and outcome-log format |
-| `docs/threat-model.md` | Trust boundaries, threats, and mitigations |
-| `docs/supply-chain.md` | Action pins, dependency policy, and update process |
-| `docs/deployment.md` | Setup, pilot, promotion, and rollback checklist |
-| `docs/operations-runbook.md` | Triage and recovery guidance |
+| `.github/workflows/ci.yml` | The automatic checks that run on every pull request |
+| `.github/workflows/ci-fixer.yml` | Starts CI Fixer when those checks fail |
+| `.github/workflows/copilot-setup-steps.yml` | Prepares Copilot's workspace (the file name is required by Copilot) |
+| `src/ci_fixer/runner.py` | The step-by-step flow: talks to GitHub, decides, and posts the result |
+| `src/ci_fixer/core.py` | The rules and text handling: when to skip, which lines to keep, how to hide secrets |
+| `tests/` | Automatic tests that check the rules without contacting GitHub |
+| `AGENTS.md` | House rules for AI assistants working in this repository (the file name is a convention AI tools look for) |
+| `.github/skills/ci-failure-fix/SKILL.md` | Step-by-step instructions Copilot follows when fixing a failure |
+| `.github/dependabot.yml` | Asks Dependabot to suggest updates to outside tools every week |
+| `.github/CODEOWNERS` | Template for naming who must review changes to sensitive files |
 
-## Configure
+Both Python files start with a plain-language overview, and `runner.py`'s `run()` function is
+broken into numbered steps.
 
-1. Protect the default branch with required CI checks, pull-request review, and no bypass for the
-   fixer identity. Keep auto-merge disabled.
-2. Fill in `.github/CODEOWNERS` and require code-owner review.
-3. Configure the `CI` workflow's `checks` job as a required check.
-4. Start with the repository variable `CI_FIXER_DRY_RUN=true`. See the
-   [configuration reference](docs/configuration.md) for all settings.
-5. For automatic task creation, add `COPILOT_AGENT_TOKEN` as an organization or environment
-   secret. Use an organization-approved credential with only the permissions required by the
-   Copilot agent tasks API. Do not copy tokens into files or logs.
-6. Without that secret, the fixer posts a prompt for a person to submit manually.
-7. Approve agent-created workflow runs only under your organization's policy, then review the diff,
-   test results, and provenance before merging.
-8. To stop the fixer at any time, set the variable `CI_FIXER_ENABLED=false`.
+## Run the checks on your computer
 
-See the [agentic AI architecture](docs/agentic-ai-architecture.md), [deployment guide](docs/deployment.md),
-and [threat model](docs/threat-model.md) before enabling the workflow.
-
-## Local checks
+These are the same checks that run on every pull request. Run them from the repository folder:
 
 ```powershell
-python -m pip install -r requirements-dev.txt
-python -m ruff check .
-python -m ruff format --check .
-python -m pytest -v
-zizmor --offline .github
-python -m pip install --no-deps .
+python -m pip install -r requirements-dev.txt   # install the checking tools
+python -m ruff check .                          # look for common mistakes
+python -m ruff format --check .                 # check the code layout is consistent
+python -m pytest -v                             # run the tests (needs 90% of the code tested)
+zizmor --offline .github                        # check the workflow files for security issues
+python -m pip install --no-deps .               # check the package installs cleanly
 ```
 
-`pytest` enforces a 90% branch-coverage floor via `pyproject.toml`.
+## Project status and license
 
-The repository currently has no license file. Decide licensing with the repository owner and legal
-team before permitting reuse.
+This is a well-tested starting point, not a certified product. Have your security and platform
+teams review it before real use. The repository has no license file yet: decide on one with the
+repository owner and your legal team before others reuse it.

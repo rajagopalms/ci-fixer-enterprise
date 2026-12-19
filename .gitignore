@@ -1,12 +1,21 @@
+# Files Git should never save: generated or local-only files.
+
+# Python virtual environments and caches
 .venv/
 __pycache__/
+*.py[cod]
 .pytest_cache/
 .ruff_cache/
-*.py[cod]
+
+# Build output from "pip install ." or packaging
 dist/
 build/
 *.egg-info/
+
+# Local settings that may contain secrets
 .env
+
+# Test coverage reports
 .coverage
 .coverage.*
 coverage.xml

@@ -1,16 +1,23 @@
+# CI: the automatic checks that run on every pull request and on every change to main.
+#
+# If any step fails, the pull request shows a red X, and the CI fixer workflow
+# (ci-fixer.yml) is started to suggest a fix. The job name "checks" is what branch rules
+# require to pass, so don't rename it without updating those rules.
 name: CI
 
+# When this workflow runs.
 on:
   push:
     branches: [main]
   pull_request:
 
-# Deny by default; each job requests only what it needs.
+# Start with no access at all; the job below asks only for what it needs.
 permissions: {}
 
+# If someone pushes again to the same pull request, cancel the older, now-outdated run.
+# (A cancelled run doesn't count as a failure, so CI Fixer ignores it.)
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  # Superseded pull-request runs are cancelled (conclusion "cancelled", which the fixer ignores).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -18,25 +25,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: read # read the code; nothing else
     steps:
-      # Actions are pinned to verified commit SHAs; see docs/supply-chain.md before changing them.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Outside Actions are locked to an exact version by commit ID (the version is in the
+      # comment). See docs/third-party-code.md before changing them.
+      - name: Download the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          persist-credentials: false # don't leave GitHub's access key on disk
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
-          cache: pip
+          cache: pip # reuse downloaded tools between runs to save time
       - name: Install development tools
         run: python -m pip install -r requirements-dev.txt
       - name: Lint
-        run: python -m ruff check .
+        run: python -m ruff check . # look for likely mistakes
       - name: Format
-        run: python -m ruff format --check .
+        run: python -m ruff format --check . # check the code layout is consistent
       - name: Tests
-        run: python -m pytest -v
+        run: python -m pytest -v # run the tests; fails if under 90% of the code is tested
       - name: Workflow security audit
-        run: zizmor --offline .github
+        run: zizmor --offline .github # look for risky patterns in workflow files
       - name: Package install
-        run: python -m pip install --no-deps .
+        run: python -m pip install --no-deps . # check the package installs cleanly

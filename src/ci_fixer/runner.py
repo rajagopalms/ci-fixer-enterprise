@@ -1,4 +1,26 @@
-"""GitHub Actions entry point for collecting CI failure context and proposing a fix."""
+"""The step-by-step flow of CI Fixer: talk to GitHub, decide, and post the result.
+
+New here? Start with :func:`run`. It's written as numbered steps that match
+docs/how-it-works.md:
+
+1. Read what happened (GitHub saves details of the failed run in a file for us).
+2. Look up the pull request as it is now, and stay quiet if it's closed, outdated, or opted out.
+3. Check CI Fixer's own earlier comments, so it doesn't repeat itself.
+4. Collect the evidence: which steps failed, and the useful error lines.
+5. Write the request for Copilot.
+6. In practice mode, stop here and show the result on the run's summary page.
+7. Optionally ask Copilot directly.
+8. Post the comment on the pull request.
+
+The decisions (what to keep, when to stay quiet, how to word things) live in ``core.py``. This
+file only gathers information and carries out the result. It talks to GitHub in two ways:
+
+- the ``gh`` command-line tool, which is pre-installed on GitHub's runners, for reading the run,
+  the pull request, and its comments, and for posting the comment;
+- a direct web request for starting a Copilot task.
+
+The tests in ``tests/test_runner.py`` replace both with fakes, so they never contact GitHub.
+"""
 
 from __future__ import annotations
 
@@ -32,36 +54,58 @@ from ci_fixer.core import (
     trusted_marker_bodies,
 )
 
+# --- Fixed values ---------------------------------------------------------------------------
+
+# Where to send "please start a Copilot task" requests, and which version of GitHub's API to use.
 TASKS_PATH = "/agents/repos/{repo}/tasks"
 API_VERSION = "2026-03-10"
-DEFAULT_API_URL = "https://api.github.com"
-GH_TIMEOUT_SECONDS = 60
-API_TIMEOUT_SECONDS = 30
-# Upper bound on failed-log bytes read into memory; key lines come from the start of the log.
+DEFAULT_API_URL = "https://api.github.com"  # GitHub Enterprise sets GITHUB_API_URL instead
+
+GH_TIMEOUT_SECONDS = 60  # longest wait for any one gh command
+API_TIMEOUT_SECONDS = 30  # longest wait for the Copilot service to answer
+# Most failure logs are small, but a broken test can print gigabytes. Only the first 5 MB is
+# read; the useful error lines are almost always near the start.
 MAX_LOG_BYTES = 5 * 1024 * 1024
+
+# Retrying the Copilot request: up to 3 tries, waiting at most 30 seconds between them.
 TASK_ATTEMPTS = 3
 MAX_RETRY_AFTER_SECONDS = 30
-# Task creation is not idempotent, so retry only responses that mean "not processed". Timeouts
-# and other 5xx responses are not retried because the task may already exist.
+# Sending the same "start a task" request twice could start two tasks. So we only retry when
+# GitHub's answer clearly means "I didn't do anything": 429 (too many requests, slow down) and
+# 503 (temporarily unavailable). Other errors, or no answer at all, are not retried, because the
+# task may already have been created.
 RETRYABLE_STATUS = frozenset({429, 503})
 
 
 @dataclass(frozen=True)
 class Outcome:
-    """Machine-readable result, logged as one JSON line for audit and monitoring."""
+    """What happened in this run, printed at the end as one line of JSON.
+
+    Log tools can read that line automatically to count runs and reasons. See the "result line"
+    section of docs/settings.md for an example.
+    """
 
     status: str  # skipped | dry_run | task_started | prompt_posted
-    detail: str
+    detail: str  # a human-readable reason or summary
     pr_number: int | None = None
     head_sha: str | None = None
     run_id: int | None = None
     task_id: str | None = None
 
 
+# --- Talking to GitHub -----------------------------------------------------------------------
+
+
 def gh(*args: str, stdin: str | None = None) -> str:
-    """Run GitHub CLI with a timeout and surface failures without leaking token shapes."""
+    """Run one ``gh`` command and return what it printed.
+
+    Example: ``gh("api", "repos/owner/name/pulls/12")`` returns the pull request as JSON text.
+    If the command fails or takes longer than ``GH_TIMEOUT_SECONDS``, a ``RuntimeError`` is
+    raised, with any secret-looking text in the error message hidden.
+    """
     try:
-        # gh is resolved from PATH on the GitHub-hosted runner; arguments never pass via a shell.
+        # The arguments are passed as a list, never through a shell, so text inside them can't
+        # be run as extra commands. (The "noqa" notes tell the security linter we checked this.)
         result = subprocess.run(  # noqa: S603
             ["gh", *args],  # noqa: S607
             input=stdin,
@@ -79,7 +123,12 @@ def gh(*args: str, stdin: str | None = None) -> str:
 
 
 def read_failed_log(repo: str, run_id: int, max_bytes: int = MAX_LOG_BYTES) -> str:
-    """Stream failed-step logs, stopping at ``max_bytes`` so a huge log cannot exhaust memory."""
+    """Read the log of the failed steps, but never more than ``max_bytes``.
+
+    Instead of loading the whole log at once, we read it as it arrives and stop at the limit.
+    A safety timer stops ``gh`` if it hangs. If ``gh`` reports an error, it is raised as a
+    ``RuntimeError`` with secrets hidden.
+    """
     command = ["gh", "run", "view", str(run_id), "--repo", repo, "--log-failed"]
     with (
         tempfile.TemporaryFile() as stderr_file,
@@ -87,10 +136,12 @@ def read_failed_log(repo: str, run_id: int, max_bytes: int = MAX_LOG_BYTES) -> s
             command, stdout=subprocess.PIPE, stderr=stderr_file
         ) as process,
     ):
+        # Safety timer: stop gh if it's still running after GH_TIMEOUT_SECONDS.
         watchdog = threading.Timer(GH_TIMEOUT_SECONDS, process.kill)
         watchdog.start()
         try:
             assert process.stdout is not None  # noqa: S101 - guaranteed by stdout=PIPE
+            # Read one byte more than the limit, to find out whether there was more to read.
             data = process.stdout.read(max_bytes + 1)
             truncated = len(data) > max_bytes
             if truncated:
@@ -98,6 +149,7 @@ def read_failed_log(repo: str, run_id: int, max_bytes: int = MAX_LOG_BYTES) -> s
             process.wait()
         finally:
             watchdog.cancel()
+        # If we stopped gh ourselves because the log was too long, that isn't an error.
         if process.returncode and not truncated:
             stderr_file.seek(0)
             stderr = mask_secrets(stderr_file.read(2000).decode("utf-8", "replace").strip())
@@ -108,6 +160,10 @@ def read_failed_log(repo: str, run_id: int, max_bytes: int = MAX_LOG_BYTES) -> s
 
 
 def load_event(event_path: str) -> dict[str, Any]:
+    """Read the file where GitHub describes the event that started this workflow.
+
+    For CI Fixer, that's the finished CI run: its ID, commit, branch, and linked pull requests.
+    """
     try:
         event = json.loads(Path(event_path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -118,6 +174,10 @@ def load_event(event_path: str) -> dict[str, Any]:
 
 
 def failed_steps(repo: str, run_id: int) -> list[str]:
+    """List the failed steps of a run as ``"job / step"``, e.g. ``"checks / Tests"``.
+
+    ``--paginate --slurp`` asks gh to fetch every page of results and return them together.
+    """
     pages = json.loads(
         gh("api", "--paginate", "--slurp", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
     )
@@ -132,6 +192,7 @@ def failed_steps(repo: str, run_id: int) -> list[str]:
 
 
 def get_pull_request(repo: str, pr_number: int) -> dict[str, Any]:
+    """Fetch the pull request as it is right now (state, latest commit, labels, ...)."""
     pr = json.loads(gh("api", f"repos/{repo}/pulls/{pr_number}"))
     if not isinstance(pr, dict):
         raise RuntimeError("Pull request API returned an unexpected response")
@@ -139,6 +200,7 @@ def get_pull_request(repo: str, pr_number: int) -> dict[str, Any]:
 
 
 def list_comments(repo: str, pr_number: int) -> list[dict[str, Any]]:
+    """Fetch every comment on the pull request, including who wrote each one."""
     pages = json.loads(
         gh(
             "api",
@@ -151,6 +213,11 @@ def list_comments(repo: str, pr_number: int) -> list[dict[str, Any]]:
 
 
 def _retry_delay(error: urllib.error.HTTPError, attempt: int) -> float:
+    """How long to wait before trying again.
+
+    If GitHub says how long to wait (the ``Retry-After`` header), use that. Otherwise wait
+    2, 4, 8... seconds, doubling each time. Either way, never more than 30 seconds.
+    """
     retry_after = error.headers.get("Retry-After") if error.headers else None
     if retry_after and retry_after.isdigit():
         return min(float(retry_after), MAX_RETRY_AFTER_SECONDS)
@@ -167,6 +234,12 @@ def start_copilot_task(
     attempts: int = TASK_ATTEMPTS,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
+    """Ask GitHub to start a Copilot coding task, and return GitHub's description of it.
+
+    Copilot will work on ``base_ref`` (the pull request's branch) and open a pull request with
+    its suggestion. The credential is only ever sent over a secure (https) connection.
+    ``sleep`` can be replaced in tests so they don't actually wait.
+    """
     url = api_url.rstrip("/") + TASKS_PATH.format(repo=repo)
     if not url.startswith("https://"):
         raise RuntimeError("Refusing to send the agent credential to a non-HTTPS API URL")
@@ -196,8 +269,9 @@ def start_copilot_task(
                 ) from error
             delay = _retry_delay(error, attempt)
         except urllib.error.URLError as error:
-            # Connection-level failures happen before the request is processed, so a retry
-            # cannot create a duplicate task. Read timeouts surface as TimeoutError instead.
+            # We couldn't even connect, so GitHub never received the request and retrying can't
+            # start a second task. (Waiting too long for an answer is a different error,
+            # TimeoutError, which is deliberately not retried.)
             if attempt == attempts:
                 raise RuntimeError(f"Copilot tasks API unreachable: {error.reason}") from error
             delay = float(2**attempt)
@@ -205,13 +279,18 @@ def start_copilot_task(
             if not isinstance(task, dict):
                 raise RuntimeError("Copilot tasks API returned an unexpected response")
             return task
+        # Only reached for errors that are safe to retry.
         print(f"Copilot tasks API attempt {attempt} failed; retrying in {delay:.0f}s")
         sleep(delay)
     raise RuntimeError("Copilot tasks API retries exhausted")  # pragma: no cover
 
 
 def _select_pull_request(event: Mapping[str, Any], run: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Pick the linked pull request whose base is this repository, not just the first one."""
+    """Find the pull request in *this* repository among those linked to the run.
+
+    A run can be linked to pull requests in other repositories too, so we match on the
+    repository's ID rather than just taking the first one.
+    """
     repository_id = (event.get("repository") or {}).get("id")
     for pr in run.get("pull_requests") or []:
         if (
@@ -223,6 +302,7 @@ def _select_pull_request(event: Mapping[str, Any], run: Mapping[str, Any]) -> di
 
 
 def _write_summary(env: Mapping[str, str], text: str) -> None:
+    """Add text to the run's summary page (GitHub gives us the file path to write to)."""
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary:
         with Path(summary).open("a", encoding="utf-8") as summary_file:
@@ -230,7 +310,12 @@ def _write_summary(env: Mapping[str, str], text: str) -> None:
 
 
 def run(env: Mapping[str, str]) -> Outcome:
-    """Evaluate one ``workflow_run`` event and propose a fix when policy allows it."""
+    """Handle one failed CI run from start to finish, and report what happened.
+
+    ``env`` holds the environment variables that GitHub and the workflow provide. Each step
+    below either moves on, or stops and returns an :class:`Outcome` explaining why.
+    """
+    # Step 1: read what happened -------------------------------------------------------------
     repo = env.get("GITHUB_REPOSITORY")
     event_path = env.get("GITHUB_EVENT_PATH")
     if not repo or not event_path:
@@ -247,6 +332,7 @@ def run(env: Mapping[str, str]) -> Outcome:
     head_sha = str(run_data["head_sha"])
     head_branch = str(run_data["head_branch"])
 
+    # Step 2: look up the pull request as it is now -----------------------------------------
     linked = _select_pull_request(event, run_data)
     if linked is None:
         return Outcome("skipped", "no pull request in this repository is linked to the run")
@@ -255,6 +341,7 @@ def run(env: Mapping[str, str]) -> Outcome:
     if not isinstance(default_branch, str):
         raise RuntimeError("Workflow event is missing the repository default branch")
 
+    # A small shortcut for "stay quiet, and record why".
     def skipped(reason: str) -> Outcome:
         return Outcome("skipped", reason, pr_number, head_sha, run_id)
 
@@ -263,6 +350,7 @@ def run(env: Mapping[str, str]) -> Outcome:
     if reason:
         return skipped(reason)
 
+    # Step 3: check CI Fixer's own earlier comments (ignoring look-alikes from other people) ----
     trusted = trusted_marker_bodies(list_comments(repo, pr_number), settings.bot_login)
     reason = skip_reason(
         head_branch,
@@ -275,6 +363,8 @@ def run(env: Mapping[str, str]) -> Outcome:
     if reason:
         return skipped(reason)
 
+    # Step 4: collect the evidence ------------------------------------------------------------
+    # If the log can't be read, carry on with just the failed step names; that's still useful.
     try:
         log_text = read_failed_log(repo, run_id)
     except RuntimeError as error:
@@ -290,15 +380,24 @@ def run(env: Mapping[str, str]) -> Outcome:
         failed_steps=bound_failed_steps(failed_steps(repo, run_id)),
         key_lines=tuple(extract_key_lines(log_text)),
     )
+    # Step 5: write the request for Copilot -------------------------------------------------
     prompt = build_prompt(failure)
 
+    # Step 6: in practice mode, show the result on the summary page and stop ----------------
     if settings.dry_run:
-        _write_summary(env, "**Dry run:** no task started and no comment posted.\n")
+        _write_summary(
+            env,
+            "**Dry run (practice mode):** nothing was posted and Copilot was not contacted. "
+            "This is the comment CI Fixer would have posted:\n",
+        )
         _write_summary(env, build_comment(failure, prompt))
         return Outcome(
             "dry_run", "proposal rendered to the step summary", pr_number, head_sha, run_id
         )
 
+    # Step 7: optionally ask Copilot directly -----------------------------------------------
+    # Only if the COPILOT_AGENT_TOKEN secret is set. If anything goes wrong, fall back to
+    # posting the request for a person to copy.
     task_url = None
     task_id = None
     token = env.get("COPILOT_AGENT_TOKEN", "")
@@ -307,6 +406,7 @@ def run(env: Mapping[str, str]) -> Outcome:
             task = start_copilot_task(repo, token, prompt, failure.head_branch, api_url=api_url)
             task_id = str(task.get("id")) if task.get("id") is not None else None
             candidate = task.get("html_url") or task.get("url")
+            # Only link to the task if the address is a secure link on GitHub itself.
             if is_trusted_url(candidate, server_url):
                 task_url = candidate
             else:
@@ -315,6 +415,7 @@ def run(env: Mapping[str, str]) -> Outcome:
         except (OSError, ValueError, RuntimeError) as error:  # URLError/TimeoutError are OSError
             print(f"Could not start Copilot task; posting manual prompt instead: {error}")
 
+    # Step 8: post the comment on the pull request ------------------------------------------
     comment = build_comment(failure, prompt, task_url)
     if task_id and not task_url:
         comment += f"\n\nCopilot task `{task_id}` was started; find it in the Copilot task list."
@@ -331,7 +432,8 @@ def run(env: Mapping[str, str]) -> Outcome:
         )
     except RuntimeError as error:
         if task_id:
-            # Without the marker comment, a re-run would not see this proposal: say so loudly.
+            # CI Fixer looks for its own comment to avoid repeating itself. Without it, a re-run
+            # would ask Copilot again, so fail loudly and give the task ID for cleaning up.
             raise RuntimeError(
                 f"Copilot task {task_id} started but the PR comment failed; "
                 f"close duplicate tasks before re-running: {error}"
@@ -344,13 +446,22 @@ def run(env: Mapping[str, str]) -> Outcome:
 
 
 def _annotation(level: str, message: str) -> str:
-    """Format a workflow command with data escaped so text cannot inject further commands."""
+    """Format a message that GitHub shows as a red error (or yellow warning) on the run.
+
+    GitHub treats lines starting with ``::`` as instructions. Encoding ``%`` and line breaks
+    stops text inside the message from sneaking in instructions of its own.
+    """
     escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     return f"::{level} title=CI fixer::{escaped}"
 
 
 def main() -> int:
-    """Console entry point: always handles errors, even when invoked as ``ci-fixer``."""
+    """Start CI Fixer, print the result line, and return 0 for success or 1 for an error.
+
+    This is what both ``python -m ci_fixer`` (used by the workflow) and the ``ci-fixer``
+    command run. Expected errors are shown as a clear message instead of a long Python
+    traceback, with any secret-looking text hidden.
+    """
     try:
         outcome = run(os.environ)
     except (KeyError, TypeError, ValueError, RuntimeError, OSError) as error:

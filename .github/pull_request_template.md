@@ -1,20 +1,25 @@
-## Summary
-<!-- What changed and why. Link the failing run or issue if relevant. -->
+<!--
+  This template appears automatically when you open a pull request.
+  Fill in each section; delete any hint text in angle brackets.
+-->
 
-## Verification
-<!-- Commands run and their results. State any check that could not be run. -->
+## What changed and why
+<!-- A short description. Link the failing run or issue if there is one. -->
 
-- [ ] `python -m ruff check .`
-- [ ] `python -m ruff format --check .`
-- [ ] `python -m pytest -v` (includes the coverage gate)
-- [ ] `zizmor --offline .github` (if workflows or Dependabot config changed)
+## How I checked it
+<!-- Tick what you ran. If you couldn't run something, say so and why. -->
 
-## Safety review
-- [ ] No test was weakened, skipped, or deleted to make a check pass.
-- [ ] Workflow and token permissions are unchanged, or the change and its need are documented.
-- [ ] No credentials, customer data, or sensitive logs in code, fixtures, prompts, or tests.
-- [ ] Action pin changes are verified and recorded in `docs/supply-chain.md`.
-- [ ] Redaction/filtering changes keep or extend the redaction tests.
+- [ ] `python -m ruff check .`: looks for likely mistakes
+- [ ] `python -m ruff format --check .`: checks code layout
+- [ ] `python -m pytest -v`: runs the tests, including the 90% coverage minimum
+- [ ] `zizmor --offline .github`: security check (needed if you changed workflows or Dependabot settings)
+
+## Safety checklist
+- [ ] I didn't weaken, skip, or delete a test to make a check pass.
+- [ ] Workflow and token access is unchanged, or I've explained below why the change is needed.
+- [ ] No passwords, keys, customer data, or sensitive logs in code, test data, prompts, or tests.
+- [ ] If I changed a GitHub Action's version, I checked it and updated `docs/third-party-code.md`.
+- [ ] If I changed how secrets are hidden in logs, the related tests are kept or extended.
 
 ## Risk
-<!-- Risk level and where reviewers should focus. -->
+<!-- How risky is this change, and what should reviewers look at most closely? -->

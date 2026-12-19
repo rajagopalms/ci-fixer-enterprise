@@ -1,4 +1,14 @@
-"""Offline tests for GitHub orchestration: no network, GitHub CLI, or Copilot access."""
+"""Tests for the step-by-step flow in src/ci_fixer/runner.py.
+
+These tests never contact GitHub. Instead they swap the real GitHub calls for fakes:
+
+- ``FakeGitHub`` stands in for the ``gh`` command and records every comment "posted";
+- ``scripted_urlopen`` stands in for the Copilot web request and plays back chosen answers;
+- ``fake_popen`` replaces ``gh`` with a tiny Python program, to test reading long logs for real.
+
+pytest's ``monkeypatch`` fixture does the swapping and undoes it after each test. Run the tests
+with:  python -m pytest -v
+"""
 
 import io
 import json
@@ -18,6 +28,7 @@ BOT = {"login": "github-actions[bot]"}
 
 
 def make_event(**run_overrides):
+    """Build a sample of the file GitHub writes to describe a finished CI run."""
     run = {
         "id": 99,
         "head_sha": SHA,
@@ -30,6 +41,7 @@ def make_event(**run_overrides):
 
 
 def make_pr(**overrides):
+    """Build a sample pull request, shaped like GitHub's API response."""
     pr = {
         "number": 12,
         "state": "open",
@@ -43,7 +55,11 @@ def make_pr(**overrides):
 
 
 class FakeGitHub:
-    """Stands in for the gh CLI, recording every call."""
+    """Pretends to be the ``gh`` command.
+
+    It answers with sample data for the pull request, its comments, and the failed jobs, and
+    keeps every posted comment in ``self.posted`` so tests can check what would have appeared.
+    """
 
     def __init__(self, pr=None, comments=(), jobs=None, fail_comment=False):
         self.pr = pr or make_pr()
@@ -79,6 +95,7 @@ class FakeGitHub:
 
 @pytest.fixture
 def env(tmp_path):
+    """The environment variables GitHub would provide, pointing at a sample event file."""
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(make_event()), encoding="utf-8")
     return {
@@ -90,6 +107,7 @@ def env(tmp_path):
 
 @pytest.fixture
 def fake_gh(monkeypatch):
+    """Replace the real gh command and log reader with fakes for the length of one test."""
     fake = FakeGitHub()
     monkeypatch.setattr(runner, "gh", fake)
     monkeypatch.setattr(
@@ -300,10 +318,12 @@ def test_main_logs_structured_outcome(monkeypatch, capsys, tmp_path):
     assert "skipped" in summary.read_text(encoding="utf-8")
 
 
-# --- Copilot tasks API client ---------------------------------------------------------------
+# --- Starting a Copilot task (the web request and its retry rules) ---------------------------
 
 
 class FakeResponse(io.BytesIO):
+    """A pretend web response holding some bytes, usable in a ``with`` block."""
+
     def __enter__(self):
         return self
 
@@ -312,6 +332,7 @@ class FakeResponse(io.BytesIO):
 
 
 def http_error(code, headers=None):
+    """Build the error Python raises when a web request gets an HTTP error code, e.g. 503."""
     message = Message()
     for key, value in (headers or {}).items():
         message[key] = value
@@ -319,6 +340,11 @@ def http_error(code, headers=None):
 
 
 def scripted_urlopen(monkeypatch, outcomes):
+    """Replace web requests with a script: each request gets the next answer in ``outcomes``.
+
+    An answer is either a dict (returned as JSON) or an exception (raised). The requests sent are
+    returned so tests can inspect them.
+    """
     requests = []
 
     def fake_urlopen(request, timeout):
@@ -394,7 +420,7 @@ def test_task_api_refuses_non_https_endpoint():
         runner.start_copilot_task(REPO, "t", "p", "b", api_url="http://api.example")
 
 
-# --- GitHub CLI helpers ---------------------------------------------------------------------
+# --- Running gh commands and reading logs -----------------------------------------------------
 
 PYTHON = sys.executable
 
