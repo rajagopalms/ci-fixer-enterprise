@@ -17,35 +17,26 @@ human review remain the merge gate.
 ## End-to-end flow
 
 ```mermaid
-sequenceDiagram
-    actor Developer
-    participant PR as Feature pull request
-    participant CI as CI workflow
-    participant Fixer as Trusted fixer workflow
-    participant Script as Python fixer
-    participant Copilot as Copilot coding agent
-    actor Reviewer
-
-    Developer->>PR: Push change
-    PR->>CI: Run lint, format, tests
-    CI-->>Fixer: workflow_run completed
-    Fixer->>Fixer: Check failed run, PR event, same-repository source
-    Fixer->>Script: Checkout default branch and run fixer
-    Script->>Script: Check base branch, fix branch, prior proposals
-    Script->>Script: Read failed steps and select bounded log lines
-    Script->>Script: Mask common token-shaped strings; build task prompt
-    alt COPILOT_AGENT_TOKEN configured
-        Script->>Copilot: Start agent task through GitHub API
-        Copilot-->>PR: Propose a separate fix pull request
-        Script-->>PR: Comment with task link and selected evidence
-    else no token or task API unavailable
-        Script-->>PR: Comment with a prompt for a person to submit
-        Developer->>Copilot: Submit the prompt manually
-        Copilot-->>PR: Propose a separate fix pull request
-    end
-    PR->>CI: Run checks on proposed change
-    Reviewer->>PR: Review diff, checks, and risk
-    Reviewer->>PR: Merge only if approved
+flowchart TD
+    Dev[Developer pushes a change] --> PR[Feature pull request]
+    PR --> CI[CI runs lint, format, and tests]
+    CI -->|Failure| Trigger[GitHub workflow_run event]
+    Trigger --> Gate{Failed run for an eligible same-repository PR?}
+    Gate -->|No| Stop[Fixer exits without a proposal]
+    Gate -->|Yes| Runner[Trusted workflow checks out default branch]
+    Runner --> Policy[Python fixer applies skip and repeat-proposal rules]
+    Policy --> Evidence[Select bounded log lines and mask common token shapes]
+    Evidence --> Mode{Copilot task token configured?}
+    Mode -->|Yes| Task[Start Copilot task through GitHub API]
+    Task --> Agent[Copilot coding agent investigates and proposes a fix]
+    Mode -->|No or API unavailable| Prompt[Comment with a paste-ready prompt]
+    Prompt --> HumanSubmit[Person chooses whether to submit prompt to Copilot]
+    HumanSubmit --> Agent
+    Agent --> FixPR[Agent opens a fix PR targeting the feature branch]
+    FixPR --> Checks[Required CI checks run]
+    Checks --> Review[Human reviews diff, checks, and risk]
+    Review --> Merge[Human merges only if approved]
+    Merge --> PR
 ```
 
 ## Components and responsibilities
