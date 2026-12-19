@@ -30,6 +30,7 @@ is best-effort and is not a substitute for secret scanning or data-loss-preventi
 | `.github/workflows/ci.yml` | Lint, format, and unit tests |
 | `.github/workflows/ci-fixer.yml` | Trusted failure-event entry point and minimal GitHub permissions |
 | `.github/workflows/copilot-setup-steps.yml` | Copilot cloud-agent Python setup |
+| `.github/skills/ci-failure-fix/SKILL.md` | Procedure for diagnosing, fixing, and verifying a CI failure |
 | `src/ci_fixer/core.py` | Pure policy, log filtering, redaction, and prompt-building functions |
 | `src/ci_fixer/runner.py` | GitHub CLI/API orchestration |
 | `tests/` | Offline tests for policy and prompt behavior |
