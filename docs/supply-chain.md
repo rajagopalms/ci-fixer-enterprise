@@ -10,13 +10,22 @@ by whoever controls the action repository; a commit SHA cannot.
 
 | Action | Pinned commit | Release | Verified |
 | --- | --- | --- | --- |
-| `actions/checkout` | `11d5960a326750d5838078e36cf38b85af677262` | v4.4.0 | 2026-12-19 |
-| `actions/setup-python` | `a26af69be951a213d495a4c3e4e4022e16d87065` | v5.6.0 | 2026-12-19 |
+| `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | v7.0.1 | 2026-12-19 |
+| `actions/setup-python` | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` | v7.1.0 | 2026-12-19 |
 
 **How these were verified:** `git ls-remote --tags https://github.com/<owner>/<action>.git` was run
-against the upstream repositories. Both `v4` (checkout) and `v5` (setup-python), the floating
-tags previously used, resolved to the commits above, so pinning froze the versions already in use
-rather than upgrading them.
+against the upstream repositories: each pinned commit is the one both the release tag and the
+floating `v7` tag point to. Both commits carry verified signatures, are on the action's `main`
+branch, and were released well before the Dependabot cooldown window.
+
+**Major-version review (v4.4.0 → v7.0.1 checkout, v5.6.0 → v7.1.0 setup-python):** both now use
+the Node 24 runtime and need Actions Runner v2.327.1 or later (GitHub-hosted runners qualify;
+self-hosted runners must be updated). checkout v6 moved persisted credentials out of
+`.git/config`; this repository disables persisted credentials anyway. checkout v7 refuses to check
+out fork pull-request code in `workflow_run` and `pull_request_target` workflows unless
+`allow-unsafe-pr-checkout` is set; the CI fixer checks out the base repository's default branch,
+so it is unaffected, and this is a welcome second safeguard. setup-python v7 removed the
+`pip-install` input, which is not used here.
 
 **To update a pin:**
 
