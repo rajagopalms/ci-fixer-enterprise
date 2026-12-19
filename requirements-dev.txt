@@ -1,4 +1,12 @@
+# Tools used to check the code. They run in the CI workflow and on your computer, never in the
+# CI fixer workflow. Exact versions keep results the same everywhere; Dependabot suggests updates.
+# Install them with:  python -m pip install -r requirements-dev.txt
+
+# Runs the automatic tests in tests/.
 pytest==9.2.0
+# Measures how much of the code the tests run (the minimum is set in pyproject.toml).
 pytest-cov==7.1.0
+# Finds likely mistakes and keeps the code layout consistent.
 ruff==0.17.7
+# Checks the workflow files in .github/ for security problems.
 zizmor==1.33.1

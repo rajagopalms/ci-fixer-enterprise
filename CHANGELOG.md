@@ -1,5 +1,30 @@
 # Changelog
 
+All notable changes to CI Fixer. Newest first.
+
+## Unreleased: plain-language documentation
+
+### Easier to read
+- Every document was rewritten in plain language, task-first, with a new
+  [glossary](docs/glossary.md) for the terms that can't be avoided.
+- The large architecture diagram was replaced by a simple five-step picture.
+- The README now starts with a one-sentence summary, a quick start, and an "I want to…" guide.
+- Code, workflows, and settings files now explain what each part does and why, for newcomers.
+  `runner.py`'s `run()` is broken into numbered steps that match the documentation.
+- The practice-mode (dry-run) summary message is clearer. No other behavior changed.
+
+### Renamed documents
+| Old name | New name |
+| --- | --- |
+| `docs/agentic-ai-architecture.md` | `docs/how-it-works.md` |
+| `docs/configuration.md` | `docs/settings.md` |
+| `docs/deployment.md` | `docs/setup-guide.md` |
+| `docs/operations-runbook.md` | `docs/troubleshooting.md` |
+| `docs/threat-model.md` | `docs/security-risks.md` |
+| `docs/supply-chain.md` | `docs/third-party-code.md` |
+
+Entries below this point use the old names.
+
 ## 0.2.0: enterprise hardening
 
 ### Security

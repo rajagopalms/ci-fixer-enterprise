@@ -1,24 +1,40 @@
+# CI fixer: suggests a fix when the CI checks fail on a pull request.
+#
+# How it starts: GitHub runs this workflow whenever the "CI" workflow finishes (the workflow_run
+# trigger below). The job only continues if CI failed on a pull request from this repository.
+#
+# Why it's built so carefully: workflows started this way always use the copy of this file on the
+# main branch, and they can use secrets. That's what allows it to comment and to ask Copilot, but
+# it also means this job must NEVER download or run code from the pull request.
+#
+# What it does: runs src/ci_fixer (start with runner.py). See docs/how-it-works.md for the story
+# and docs/settings.md for the variables used below.
 name: CI fixer
 
-# workflow_run runs this file from the default branch with access to secrets. That is required to
-# comment on PRs and start agent tasks, so the job must never check out or execute PR code.
-on:  # zizmor: ignore[dangerous-triggers] -- reviewed: default-branch code only, no PR checkout
+# The comment on the next line tells the zizmor security checker that we've reviewed this
+# trigger on purpose (see docs/third-party-code.md).
+on: # zizmor: ignore[dangerous-triggers] -- reviewed: default-branch code only, no PR checkout
   workflow_run:
-    workflows: [CI]
+    workflows: [CI] # must match the "name:" in ci.yml
     types: [completed]
 
-# Deny by default; the job below requests only what it needs.
+# Start with no access at all; the job below asks only for what it needs.
 permissions: {}
 
+# Run at most one fixer at a time per branch, so two quick failures can't both decide
+# "no suggestion yet" and post twice. Waiting runs queue up rather than being cancelled.
 concurrency:
-  # Serialize per branch so the repeat-proposal check sees earlier comments.
   group: ci-fixer-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
   propose-fix:
-    # Set the repository or organization variable CI_FIXER_ENABLED to "false" to stop all
-    # proposals immediately without a code change (operational kill switch).
+    # Only continue when ALL of these are true:
+    #   - CI Fixer hasn't been switched off (repository or organization variable
+    #     CI_FIXER_ENABLED set to "false" is the off switch; no code change needed)
+    #   - the CI run failed
+    #   - it ran for a pull request
+    #   - the pull request comes from this repository, not a fork
     if: >-
       vars.CI_FIXER_ENABLED != 'false' &&
       github.event.workflow_run.conclusion == 'failure' &&
@@ -27,24 +43,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: read # check out the trusted default-branch fixer source
-      actions: read # read failed jobs, steps, and logs of the triggering run
-      pull-requests: write # read the PR and post the proposal comment
+      contents: read # download the main branch's copy of CI Fixer
+      actions: read # read which steps failed, and their logs
+      pull-requests: write # read the pull request and post the suggestion comment
     steps:
-      # Actions are pinned to verified commit SHAs; see docs/supply-chain.md before changing them.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Outside Actions are locked to an exact version by commit ID (the version is in the
+      # comment). See docs/third-party-code.md before changing them.
+      - name: Download CI Fixer from the main branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          ref: ${{ github.event.repository.default_branch }} # main branch, never the PR
+          persist-credentials: false # don't leave GitHub's access key on disk
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Propose a fix
-        # Runs from source: nothing is downloaded from a package index in the job holding secrets.
+        # Runs CI Fixer straight from the downloaded code. Nothing is installed from the
+        # internet in this job, because it holds secrets.
         env:
-          PYTHONPATH: src
-          GH_TOKEN: ${{ github.token }}
-          COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }}
+          PYTHONPATH: src # lets Python find src/ci_fixer without installing it
+          GH_TOKEN: ${{ github.token }} # GitHub's temporary access key for this run
+          COPILOT_AGENT_TOKEN: ${{ secrets.COPILOT_AGENT_TOKEN }} # optional; empty if unset
+          # Settings (see docs/settings.md). Unset variables arrive empty and use the default.
           CI_FIXER_DRY_RUN: ${{ vars.CI_FIXER_DRY_RUN }}
           CI_FIXER_MAX_PROPOSALS: ${{ vars.CI_FIXER_MAX_PROPOSALS }}
           CI_FIXER_OPT_OUT_LABEL: ${{ vars.CI_FIXER_OPT_OUT_LABEL }}

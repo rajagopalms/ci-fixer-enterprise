@@ -1,28 +1,38 @@
+# Copilot setup steps: prepares the workspace the Copilot coding agent uses.
+#
+# Before Copilot starts working on a task in this repository, it runs the job below to install
+# Python and the checking tools, so it can run the tests while it works. Copilot looks for this
+# exact file name and job name, so don't rename either.
+#
+# It also runs when this file changes, so mistakes in it are caught early.
 name: Copilot Setup Steps
 
 on:
-  workflow_dispatch:
+  workflow_dispatch: # allows running it by hand from the Actions tab
   push:
     paths: [.github/workflows/copilot-setup-steps.yml]
   pull_request:
     paths: [.github/workflows/copilot-setup-steps.yml]
 
+# Start with no access at all; the job below asks only for what it needs.
 permissions: {}
 
 jobs:
-  # The job name is fixed by the Copilot cloud agent; do not rename it.
-  copilot-setup-steps:
+  copilot-setup-steps: # name required by Copilot
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: read # read the code; nothing else
     steps:
-      # Actions are pinned to verified commit SHAs; see docs/supply-chain.md before changing them.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Outside Actions are locked to an exact version by commit ID (the version is in the
+      # comment). See docs/third-party-code.md before changing them.
+      - name: Download the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Setup only installs tools; the Copilot agent supplies its own git credentials.
+          # Setup only installs tools; Copilot provides its own access for its work.
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - name: Install Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           cache: pip

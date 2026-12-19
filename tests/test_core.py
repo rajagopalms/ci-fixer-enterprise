@@ -1,3 +1,12 @@
+"""Tests for the rules in src/ci_fixer/core.py.
+
+Each test calls a function with made-up data and checks the result, so these tests run in a
+fraction of a second and never contact GitHub. Run them with:  python -m pytest -v
+
+If you change a rule (for example, add a new secret shape to hide), add or update a test here
+that shows the new behavior. Never delete or weaken a test just to make a change pass.
+"""
+
 import pytest
 
 from ci_fixer.core import (
@@ -22,6 +31,7 @@ from ci_fixer.core import (
 
 
 def make_failure(**overrides):
+    """Build a sample Failure; pass keyword arguments to change any field."""
     values = {
         "repo": "example/project",
         "pr_number": 12,
@@ -79,9 +89,9 @@ def test_comment_has_manual_fallback_or_task_link():
     assert prompt not in automatic
 
 
-# --- Enterprise hardening -------------------------------------------------------------------
-# Token-shaped values below are synthetic and assembled at runtime so that secret scanners do not
-# treat the test source as containing credentials.
+# --- Hiding secrets, safe formatting, and when to stay quiet ----------------------------------
+# The password- and key-like values below are fake and harmless. They're built from pieces
+# (e.g. "ghp_" + "a" * 30) so that secret scanners don't mistake this file for a real leak.
 
 
 @pytest.mark.parametrize(
@@ -170,6 +180,7 @@ def test_proposal_limit_is_configurable():
 
 
 def make_pr(**overrides):
+    """Build a sample pull request, shaped like GitHub's API response."""
     pr = {
         "number": 12,
         "state": "open",

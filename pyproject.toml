@@ -1,16 +1,23 @@
+# Project settings: how the package is built, and how the checking tools are configured.
+# Each section below starts with a short note on what it controls.
+
+# How to build the package (used by "pip install .").
 [build-system]
 requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
+# Basic information about the package.
 [project]
 name = "ci-fixer"
-dynamic = ["version"]
-description = "A human-reviewed CI failure triage and coding-agent proposal workflow"
+dynamic = ["version"]  # read from src/ci_fixer/__init__.py, so it's only written in one place
+description = "Suggests fixes for failed CI checks using an AI assistant, with a person always reviewing"
 readme = "README.md"
 requires-python = ">=3.13"
-# Keep runtime dependencies empty: the trusted fixer job runs from source and installs nothing.
+# Keep this list empty. The CI fixer workflow holds secrets, so it runs this code directly and
+# downloads nothing. See docs/third-party-code.md before adding anything here.
 dependencies = []
 
+# Creates a "ci-fixer" command when the package is installed (the workflow uses python -m instead).
 [project.scripts]
 ci-fixer = "ci_fixer.runner:main"
 
@@ -20,30 +27,39 @@ version = { attr = "ci_fixer.__version__" }
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# pytest: runs the automatic tests in tests/ and always measures coverage.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "--cov --cov-report=term-missing"
 
+# Coverage: how much of the code the tests run through.
 [tool.coverage.run]
 source = ["ci_fixer"]
-branch = true
-# Exercised by a subprocess smoke test in tests/test_runner.py, which coverage cannot observe.
+branch = true  # also check that both sides of each "if" are tested
+# __main__.py is tested by starting it as a separate program (see tests/test_runner.py), which the
+# coverage tool can't see, so it's left out of the count.
 omit = ["*/ci_fixer/__main__.py"]
 
 [tool.coverage.report]
-fail_under = 90
+fail_under = 90  # the tests fail if less than 90% of the code is covered
 exclude_also = ["if __name__ == .__main__.:"]
 
+# ruff: finds likely mistakes and keeps the code layout consistent.
 [tool.ruff]
 line-length = 100
 target-version = "py313"
 src = ["src"]
 
 [tool.ruff.lint]
-# S = flake8-bandit security checks; suppressions must carry a justification comment.
+# Which groups of checks to run. Each letter code is a family of rules, for example:
+#   E/F = basic errors   I = import order   B = likely bugs   UP = modern Python
+#   S = security checks  BLE = overly broad "except"   C4/SIM/RUF = simpler, clearer code
+#   PT = pytest style
+# If a security (S) rule has to be silenced on a line, add a comment there explaining why.
 select = ["E", "F", "I", "B", "UP", "S", "BLE", "C4", "PT", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
-# Tests use assert and synthetic, non-functional token-shaped strings to exercise redaction.
+# Tests may use "assert" (S101), and fake, harmless password-like strings (S105, S106) to check
+# that secret hiding works.
 "tests/**" = ["S101", "S105", "S106"]

@@ -1,19 +1,28 @@
-# Dependabot opens reviewable pull requests for pinned workflow actions and development tools.
-# It never merges: updates go through the same required checks and code-owner review as any PR.
+# Dependabot: automatic update suggestions.
+#
+# Once a week, Dependabot checks for newer versions of the tools this repository uses and opens a
+# pull request for each group of updates. It never merges anything: its pull requests go through
+# the same checks and reviews as any other change.
+#
+# See docs/third-party-code.md for what to check before approving an update.
 version: 2
 updates:
+  # The ready-made GitHub Actions used in .github/workflows/ (checkout and setup-python).
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
-    # Wait before proposing brand-new releases, reducing exposure to compromised publishes.
+    # Wait 7 days after a release before suggesting it. If a release turns out to be broken or
+    # malicious, this usually gives the community time to notice first.
     cooldown:
       default-days: 7
+    # Combine all Action updates into one pull request instead of one each.
     groups:
       github-actions:
         patterns: ["*"]
     open-pull-requests-limit: 5
 
+  # The Python checking tools listed in requirements-dev.txt (pytest, ruff, zizmor, ...).
   - package-ecosystem: pip
     directory: /
     schedule:

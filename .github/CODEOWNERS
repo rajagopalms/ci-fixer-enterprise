@@ -1,14 +1,24 @@
-# Code owners for the CI fixer.
+# CODEOWNERS: who must review changes to which files.
 #
-# Replace the placeholder owners below with real teams in your organization, uncomment the rules,
-# and enable "Require review from Code Owners" in branch protection or repository rulesets.
-# Changes to these paths can alter what runs with secrets or what the agent is told to do.
+# When a pull request changes a file listed below, GitHub automatically asks the named team to
+# review it. Combined with the branch rule "Require review from Code Owners", nothing in these
+# paths can be merged without their approval.
+#
+# These paths matter most because they control what runs with access to secrets, or what the AI
+# assistant is told to do.
+#
+# To use this file:
+#   1. Replace each <placeholder> with a real GitHub team, for example @my-org/platform-security.
+#   2. Remove the "# " at the start of each rule line.
+#   3. Turn on "Require review from Code Owners" in your branch rules.
+#
+# Format: <file or folder>   <owner>   (later lines take priority over earlier ones)
 #
 # *                         <owning-team>
 # /.github/                 <platform-security-team>
 # /src/ci_fixer/            <platform-security-team>
 # /AGENTS.md                <platform-security-team>
 # /SECURITY.md              <platform-security-team>
-# /docs/threat-model.md     <platform-security-team>
+# /docs/security-risks.md   <platform-security-team>
 # /requirements-dev.txt     <platform-security-team>
 # /pyproject.toml           <platform-security-team>
