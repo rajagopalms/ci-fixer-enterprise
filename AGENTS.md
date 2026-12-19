@@ -22,7 +22,11 @@ nothing may merge automatically.
 - Do not check out or execute pull-request code in the trusted `workflow_run` fixer job.
 - Keep log collection bounded and retain redaction tests when changing filtering behavior.
 - Do not claim pattern-based masking provides complete secret detection.
-- Do not change third-party workflow action versions without verifying and documenting the update.
+- Do not change third-party workflow action versions without verifying and documenting the update
+  in `docs/supply-chain.md`. Keep every action pinned to a full commit SHA.
+- Do not add runtime dependencies or package installs to the trusted fixer job.
+- Render any new untrusted text in comments through `inline_code` or `code_fence`.
+- Do not lower the coverage floor or add lint/zizmor suppressions without a justification comment.
 
 ## Validation
 
@@ -32,7 +36,8 @@ Run the same checks as CI from the repository root:
 python -m pip install -r requirements-dev.txt
 python -m ruff check .
 python -m ruff format --check .
-python -m pytest -v
+python -m pytest -v          # includes the 90% coverage gate
+zizmor --offline .github     # workflow and Dependabot security audit
 ```
 
 For packaging changes, also verify installation:

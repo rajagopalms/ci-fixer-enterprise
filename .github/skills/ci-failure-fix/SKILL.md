@@ -21,6 +21,7 @@ Run the relevant checks from the repository root:
 python -m ruff check .
 python -m ruff format --check .
 python -m pytest -v
+zizmor --offline .github
 ```
 
 If dependencies are missing, install the declared development requirements:
@@ -43,6 +44,8 @@ what happened; do not make a speculative change.
 
 - Fix the underlying code; never delete, skip, weaken, or rewrite a test just to make CI pass.
 - Do not modify workflow permissions, branch protections, secrets, or fixer policy as a workaround.
+- Do not lower the coverage floor, add `noqa`/`zizmor: ignore` suppressions, or unpin actions to
+  make a check pass.
 - Do not add dependencies unless the task requires them and the change is reviewed.
 - Avoid unrelated refactors.
 
