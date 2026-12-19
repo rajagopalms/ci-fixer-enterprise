@@ -4,13 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ci-fixer"
-version = "0.1.0"
+dynamic = ["version"]
 description = "A human-reviewed CI failure triage and coding-agent proposal workflow"
+readme = "README.md"
 requires-python = ">=3.13"
+# Keep runtime dependencies empty: the trusted fixer job runs from source and installs nothing.
 dependencies = []
 
 [project.scripts]
 ci-fixer = "ci_fixer.runner:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "ci_fixer.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -18,6 +23,17 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "--cov --cov-report=term-missing"
+
+[tool.coverage.run]
+source = ["ci_fixer"]
+branch = true
+# Exercised by a subprocess smoke test in tests/test_runner.py, which coverage cannot observe.
+omit = ["*/ci_fixer/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 90
+exclude_also = ["if __name__ == .__main__.:"]
 
 [tool.ruff]
 line-length = 100
@@ -25,4 +41,9 @@ target-version = "py313"
 src = ["src"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP"]
+# S = flake8-bandit security checks; suppressions must carry a justification comment.
+select = ["E", "F", "I", "B", "UP", "S", "BLE", "C4", "PT", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use assert and synthetic, non-functional token-shaped strings to exercise redaction.
+"tests/**" = ["S101", "S105", "S106"]

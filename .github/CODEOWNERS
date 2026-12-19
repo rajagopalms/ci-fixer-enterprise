@@ -1,0 +1,14 @@
+# Code owners for the CI fixer.
+#
+# Replace the placeholder owners below with real teams in your organization, uncomment the rules,
+# and enable "Require review from Code Owners" in branch protection or repository rulesets.
+# Changes to these paths can alter what runs with secrets or what the agent is told to do.
+#
+# *                         <owning-team>
+# /.github/                 <platform-security-team>
+# /src/ci_fixer/            <platform-security-team>
+# /AGENTS.md                <platform-security-team>
+# /SECURITY.md              <platform-security-team>
+# /docs/threat-model.md     <platform-security-team>
+# /requirements-dev.txt     <platform-security-team>
+# /pyproject.toml           <platform-security-team>

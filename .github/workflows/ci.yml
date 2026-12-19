@@ -5,16 +5,26 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
+# Deny by default; each job requests only what it needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Superseded pull-request runs are cancelled (conclusion "cancelled", which the fixer ignores).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      # Pin third-party actions to verified full commit SHAs before production use.
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # Actions are pinned to verified commit SHAs; see docs/supply-chain.md before changing them.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.13"
           cache: pip
@@ -26,3 +36,7 @@ jobs:
         run: python -m ruff format --check .
       - name: Tests
         run: python -m pytest -v
+      - name: Workflow security audit
+        run: zizmor --offline .github
+      - name: Package install
+        run: python -m pip install --no-deps .
