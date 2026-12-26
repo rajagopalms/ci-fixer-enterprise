@@ -7,6 +7,6 @@ pytest==9.2.0
 # Measures how much of the code the tests run (the minimum is set in pyproject.toml).
 pytest-cov==7.1.0
 # Finds likely mistakes and keeps the code layout consistent.
-ruff==0.17.7
+ruff==0.17.8
 # Checks the workflow files in .github/ for security problems.
 zizmor==1.33.1
